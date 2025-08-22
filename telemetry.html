@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Live GPS Tracker — Debug Build</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.11.0/mapbox-gl.css" rel="stylesheet">
+  <style>
+    html,body{margin:0;padding:0;height:100%;width:100%;font-family:sans-serif;}
+    #map{position:absolute;top:0;bottom:0;width:100%;}
+    #stats{position:absolute;top:10px;left:10px;max-width:260px;background:rgba(255,255,255,0.92);padding:12px 14px;border-radius:8px;box-shadow:0 0 8px rgba(0,0,0,0.15);font-size:14px;line-height:1.45;}
+    #stats div{display:flex;justify-content:space-between;}
+    #stats div span:first-child{font-weight:600;margin-right:0.5em;word-break:break-word;}
+    #stats.error{color:#b00;}
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="stats">Waiting for first fix…</div>
+
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.11.0/mapbox-gl.js"></script>
+  <script>
+    /* ---------- Configuration ---------- */
+    const ENDPOINT = 'http://127.0.0.1:9000/api/latest'; // full URL avoids wrong origin
+
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/standard',
+      center: [0, 0],
+      zoom: 19,
+      pitch: 45,
+      bearing: -20,
+      antialias: true
+    });
+
+    /* ------- Pulsing marker image ------- */
+    const pulsingDot = {
+      width: 128,
+      height: 128,
+      data: new Uint8Array(128 * 128 * 4),
+      onAdd() {
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = this.width;
+        this.canvas.height = this.height;
+        this.ctx = this.canvas.getContext('2d');
+      },
+      render() {
+        const t = (performance.now() % 1000) / 1000; // 1 s loop
+        const { ctx } = this;
+        const r = this.width / 10;
+        const R = (this.width / 2) * 0.7 * t + r;
+
+        ctx.clearRect(0, 0, this.width, this.height);
+
+        ctx.beginPath();
+        ctx.arc(this.width / 2, this.height / 2, R, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,100,100,${1 - t})`;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(this.width / 2, this.height / 2, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,0,0,1)';
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2 + 4 * (1 - t);
+        ctx.fill();
+        ctx.stroke();
+
+        this.data = ctx.getImageData(0, 0, this.width, this.height).data;
+        map.triggerRepaint();
+        return true;
+      }
+    };
+
+    /* ---------- Helpers ---------- */
+    const statsEl = document.getElementById('stats');
+    function format(v){ return v==null? '—' : v; }
+    function showStats(obj){
+      statsEl.classList.remove('error');
+      statsEl.innerHTML='';
+      for(const [k,v] of Object.entries(obj)){
+        const row=document.createElement('div');
+        row.innerHTML=`<span>${k}</span><span>${format(v)}</span>`;
+        statsEl.appendChild(row);
+      }
+    }
+    function showError(msg){
+      statsEl.classList.add('error');
+      statsEl.textContent=`Polling halted: ${msg}`;
+    }
+
+    /* ---------- Polling control ---------- */
+    let pollId=null;
+    let isPolling=false;
+    let lastTime=null;
+    function stopPolling(reason){
+      if(!isPolling) return;
+      clearInterval(pollId);
+      isPolling=false;
+      console.error('Polling stopped:', reason);
+      showError(reason);
+    }
+
+    async function fetchLatest(){
+      try{
+        const res=await fetch(ENDPOINT,{cache:'no-store',mode:'cors'});
+        if(!res.ok) throw new Error(`HTTP ${res.status}`);
+        const fix=await res.json();
+        if(typeof fix.lat!== 'number' || typeof fix.lon!=='number') throw new Error('Missing coordinates');
+        // if(lastTime===fix.time) return; // duplicate
+        lastTime=fix.time;
+
+        const point={type:'Feature',geometry:{type:'Point',coordinates:[fix.lon,fix.lat]},properties:fix};
+
+        const src=map.getSource('latest');
+        if(src){ src.setData({type:'FeatureCollection',features:[point]}); }
+
+        map.easeTo({center:[fix.lon,fix.lat],duration:800});
+        showStats(fix);
+      }catch(err){
+        stopPolling(err.message||err);
+      }
+    }
+
+    /* ---------- Map init ---------- */
+    map.on('load',()=>{
+      map.addImage('pulsing-dot',pulsingDot,{pixelRatio:2});
+      map.addSource('latest',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+      map.addLayer({id:'latest-layer',type:'symbol',source:'latest',layout:{'icon-image':'pulsing-dot','icon-size':1}});
+
+      isPolling=true;
+      fetchLatest();
+      pollId=setInterval(fetchLatest,500);
+    });
+
+    /* ---------- Global error trap ---------- */
+    window.addEventListener('error',e=>stopPolling(e.message||'Uncaught error'));
+    window.addEventListener('unhandledrejection',e=>stopPolling(e.reason||'Unhandled promise rejection'));
+  </script>
+</body>
+</html>

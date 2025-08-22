@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Live GPS + Sigfox Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.11.0/mapbox-gl.css" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; width: 100%; font-family: sans-serif; }
+    #map   { position: absolute; top: 0; bottom: 0; width: 100%; }
+    #stats { position: absolute; top: 10px; left: 10px; max-width: 260px; background: rgba(255,255,255,0.9); padding: 12px 14px; border-radius: 8px; box-shadow: 0 0 8px rgba(0,0,0,0.15); font-size: 14px; line-height: 1.4; }
+    #stats div { display: flex; justify-content: space-between; }
+    #stats div span:first-child { font-weight: 600; margin-right: 0.5em; word-break: break-word; }
+    #stats.error { color: #b00; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="stats">Waiting for first data…</div>
+
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.11.0/mapbox-gl.js"></script>
+  <script>
+  /* ----------------------------------
+   *  CONFIGURATION
+   * ---------------------------------- */
+  const REFRESH_INTERVAL_MS = 5000; // 5 seconds
+
+  /* ----------------------------------
+   *  MAP INITIALISATION
+   * ---------------------------------- */
+  const map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/standard',
+    center: [12.49, 55.74],
+    zoom: 12,
+    pitch: 45,
+    bearing: -20,
+    antialias: true
+  });
+
+  /* ----------------------------------
+   *  UI HELPERS
+   * ---------------------------------- */
+  const statsEl = document.getElementById('stats');
+  function showStats(obj) {
+    statsEl.classList.remove('error');
+    statsEl.innerHTML = '';
+    for (const [k, v] of Object.entries(obj)) {
+      const row = document.createElement('div');
+      row.innerHTML = `<span>${k}</span><span>${v ?? '—'}</span>`;
+      statsEl.appendChild(row);
+    }
+  }
+  function showError(msg) {
+    statsEl.classList.add('error');
+    statsEl.textContent = `Polling halted: ${msg}`;
+  }
+
+  /* ----------------------------------
+   *  PULSING DOT IMAGE
+   * ---------------------------------- */
+  const pulsingDot = {
+    width: 128,
+    height: 128,
+    data: new Uint8Array(128 * 128 * 4),
+    onAdd() {
+      this.canvas = document.createElement('canvas');
+      this.canvas.width = this.width;
+      this.canvas.height = this.height;
+      this.ctx = this.canvas.getContext('2d');
+    },
+    render() {
+      const t = (performance.now() % 1000) / 1000;
+      const radius = this.width / 10;
+      const outerRadius = (this.width / 2) * 0.7 * t + radius;
+      const ctx = this.ctx;
+
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      ctx.beginPath();
+      ctx.arc(this.width/2, this.height/2, outerRadius, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 100, 100, ${1-t})`;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(this.width/2, this.height/2, radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 0, 0, 1)';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2 + 4 * (1 - t);
+      ctx.fill();
+      ctx.stroke();
+
+      this.data = ctx.getImageData(0, 0, this.width, this.height).data;
+      map.triggerRepaint();
+      return true;
+    }
+  };
+
+  /* ----------------------------------
+   *  DATA FETCHING & RENDERING
+   * ---------------------------------- */
+  async function fetchData() {
+    try {
+      const [mqttRes, sigfoxRes] = await Promise.all([
+        fetch('http://localhost:9000/es/mqtt-gpsdata/_search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+          body: JSON.stringify({ size: 800, sort: [{ '@timestamp': { order: 'desc' }}] })
+        }),
+        fetch('http://localhost:9000/es/sigfox-mqtt-geodata/_search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+          body: JSON.stringify({ size: 800, sort: [{ '@timestamp': { order: 'desc' }}] })
+        })
+      ]);
+
+      const mqttData   = await mqttRes.json();
+      const sigfoxData = await sigfoxRes.json();
+
+      const mqttPoints = mqttData.hits.hits.map(d => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [d._source.lon, d._source.lat] },
+        properties: { source: 'mqtt', ...d._source }
+      }));
+
+      const sigfoxPoints = sigfoxData.hits.hits.map(d => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [d._source.lon, d._source.lat] },
+        properties: { source: 'sigfox', ...d._source }
+      }));
+
+      const latestMqtt   = mqttPoints[0];
+      const latestSigfox = sigfoxPoints[0];
+
+      mqttPoints.shift();
+      sigfoxPoints.shift();
+
+      map.getSource('mqtt-latest')  .setData(latestMqtt);
+      map.getSource('sigfox-latest').setData(latestSigfox);
+      map.getSource('history')      .setData({ type: 'FeatureCollection', features: [...mqttPoints, ...sigfoxPoints] });
+
+      showStats({
+        'MQTT Last @'  : latestMqtt.properties['@timestamp'],
+        'Sigfox Last @': latestSigfox.properties['@timestamp'],
+        'MQTT Points'  : mqttPoints.length,
+        'Sigfox Points': sigfoxPoints.length
+      });
+    } catch (err) {
+      showError(err.message || 'Unknown error');
+      console.error(err);
+    }
+  }
+
+  /* ----------------------------------
+   *  MAP LAYERS & START POLLING
+   * ---------------------------------- */
+  map.on('load', () => {
+    // Marker icon
+    map.addImage('pulsing-dot', pulsingDot, { pixelRatio: 2 });
+
+    // Latest points (symbol layers so we can use the pulsing dot)
+    map.addSource('mqtt-latest',   { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] } } });
+    map.addSource('sigfox-latest', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] } } });
+
+    map.addLayer({ id: 'mqtt-latest-layer',   type: 'symbol', source: 'mqtt-latest',   layout: { 'icon-image': 'pulsing-dot', 'icon-size': 1 } });
+    map.addLayer({ id: 'sigfox-latest-layer', type: 'symbol', source: 'sigfox-latest', layout: { 'icon-image': 'pulsing-dot', 'icon-size': 1 } });
+
+    // History points
+    map.addSource('history', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'history-layer', type: 'circle', source: 'history', paint: { 'circle-radius': 4, 'circle-color': '#555' } });
+
+    // Kick‑off polling immediately and then repeat
+    fetchData();
+    setInterval(fetchData, REFRESH_INTERVAL_MS);
+  });
+
+  /* -----------------------------------------------------------------
+   *  OPTIONAL: VISIBILITY JANK GUARD
+   *  (If the user switches back to the tab we give them fresh data)
+   * ----------------------------------------------------------------- */
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) fetchData();
+  });
+  </script>
+</body>
+</html>

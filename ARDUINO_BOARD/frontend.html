@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>TACTIFOX — Crisis Management Tracker (Demo)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- Mapbox GL -->
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.1.2/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.1.2/mapbox-gl.js"></script>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root{
+      --bg:#0b0f16;
+      --panel:#0f1522cc;
+      --panel-solid:#0f1522;
+      --txt:#e6f0ff;
+      --muted:#93a2bf;
+      --accent:#18a0fb;
+      --alpha:#00e5ff;   /* cyan */
+      --bravo:#ff3cac;   /* magenta */
+      --charlie:#b5ff00; /* lime */
+      --sigfox:#888;     /* label accent */
+      --good:#21d07a;
+      --warn:#ffb020;
+      --danger:#ff4d4d;
+      --glass-blur: 12px;
+      --radius:14px;
+      --shadow: 0 10px 30px rgba(0,0,0,.35);
+    }
+
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      background:
+        radial-gradient(1200px 1200px at 20% 10%, #171b2a 0%, transparent 60%) no-repeat,
+        radial-gradient(850px 850px at 85% 80%, #10192b 0%, transparent 60%) no-repeat,
+        var(--bg);
+      color:var(--txt);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+    }
+
+    #map{
+      position:fixed; inset:0;
+    }
+
+    /* Title bar */
+    .titlebar{
+      position:fixed; top:16px; left:16px; z-index:10;
+      padding:14px 18px;
+      background:linear-gradient(135deg, #0e1320 0%, #111a2d 100%);
+      border:1px solid #1e2740;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(var(--glass-blur));
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+    }
+    .brand{
+      display:flex; align-items:center; gap:14px;
+    }
+    .logo{
+      width:42px; height:42px; border-radius:10px;
+      background:
+        radial-gradient(70% 70% at 30% 30%, rgba(255,255,255,.2) 0%, transparent 60%),
+        linear-gradient(135deg, #00f0ff 0%, #7b00ff 100%);
+      box-shadow: 0 0 18px rgba(0, 229, 255, .35), inset 0 0 18px rgba(255,255,255,.06);
+    }
+    .brand h1{
+      margin:0; line-height:1;
+      font-weight:800; letter-spacing:.6px;
+      text-transform: uppercase;
+      font-family:"JetBrains Mono", monospace;
+      font-size:18px;
+      text-shadow: 0 0 18px rgba(0,229,255,.35);
+    }
+    .brand small{
+      display:block; margin-top:2px; color:var(--muted); letter-spacing:.4px; font-size:11.5px;
+    }
+
+    /* Legend / controls */
+    .panel{
+      position:fixed; top:16px; right:16px; z-index:10;
+      width:320px; max-width:calc(100vw - 32px);
+      padding:14px;
+      background:linear-gradient(180deg, rgba(16,21,36,.85) 0%, rgba(10,14,24,.85) 100%);
+      border:1px solid #1e2740;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(var(--glass-blur));
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+    }
+    .row{display:flex; align-items:center; justify-content:space-between; gap:10px}
+    .panel h2{
+      margin:0 0 10px 0; font-size:14px; color:#c9d7ff; letter-spacing:.3px;
+      font-weight:800; text-transform:uppercase; font-family:"JetBrains Mono", monospace;
+    }
+    .seg{
+      display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:10px;
+    }
+    .toggle{
+      display:flex; align-items:center; gap:10px;
+      background:#0d1424; border:1px solid #1b2642; padding:10px 12px;
+      border-radius:12px; cursor:pointer; user-select:none;
+      transition:.15s ease transform, .15s ease box-shadow, .15s ease background;
+    }
+    .toggle input{appearance:none; width:18px; height:18px; border:1px solid #3a4d7a; border-radius:6px; display:grid; place-items:center}
+    .toggle input:checked{background:#182544; border-color:#6aa7ff; box-shadow:0 0 10px rgba(106,167,255,.3) inset}
+    .pill{font-size:12px; color:#d7e4ff; letter-spacing:.3px; font-weight:600}
+    .dot{
+      width:10px; height:10px; border-radius:50%;
+      box-shadow:0 0 10px currentColor, 0 0 18px currentColor inset;
+    }
+    .legend{
+      display:grid; grid-template-columns: 1fr; gap:8px; margin-top:6px;
+      background: #0b1120; border: 1px dashed #203058; border-radius:12px; padding:10px 12px;
+    }
+    .legend .entry{display:flex; align-items:center; gap:10px; color:#b9c7ea; font-size:12.5px}
+    .legend .swatch{width:14px; height:14px; border-radius:6px; box-shadow:0 0 12px currentColor}
+    .legend .hint{color:#93a2bf; font-size:11px; margin-top:4px}
+
+    /* Cards */
+    .cards{
+      position:fixed; left:16px; bottom:16px; z-index:10;
+      display:grid; grid-template-columns: repeat(3, minmax(220px, 280px)); gap:12px;
+      max-width: calc(100vw - 32px);
+    }
+    .card{
+      background:linear-gradient(180deg, rgba(16,20,33,.85) 0%, rgba(8,12,22,.85) 100%);
+      border:1px solid #1e2740; border-radius:16px; padding:14px;
+      backdrop-filter: blur(var(--glass-blur));
+      -webkit-backdrop-filter: blur(var(--glass-blur));
+      box-shadow: var(--shadow);
+    }
+    .card h3{margin:0; font-size:14px; letter-spacing:.3px; display:flex; align-items:center; gap:10px}
+    .card h3 .tag{font-family:"JetBrains Mono", monospace; font-size:11px; opacity:.7}
+    .kv{display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px; font-size:12.5px; color:#c7d3f3}
+    .kv .v{font-weight:700}
+    .bad{color:var(--danger)} .warn{color:var(--warn)} .good{color:var(--good)}
+    .foot{margin-top:10px; color:#8695bb; font-size:11px}
+
+    /* Floating tools */
+    .tools{
+      position:fixed; right:16px; bottom:16px; z-index:10; display:flex; gap:10px; flex-wrap:wrap;
+    }
+    .btn{
+      padding:10px 12px; border-radius:12px; border:1px solid #1e2740; cursor:pointer;
+      background:linear-gradient(180deg, #10182b 0%, #0f1523 100%); color:#dfe8ff; font-weight:700;
+      letter-spacing:.3px; font-family:"JetBrains Mono", monospace; font-size:12px;
+      transition:.15s ease transform, .15s ease background, .15s ease box-shadow;
+    }
+    .btn:hover{transform:translateY(-1px); box-shadow:0 8px 20px rgba(0,0,0,.25)}
+    .btn:active{transform:translateY(0)}
+
+    /* Mapbox UI tweaks */
+    .mapboxgl-ctrl{backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px)}
+    .mapboxgl-ctrl-group{border-color:#263356}
+    .mapboxgl-ctrl button{filter:hue-rotate(15deg) saturate(1.1)}
+
+    /* Small screens */
+    @media (max-width: 980px){
+      .cards{grid-template-columns: 1fr; width:calc(100vw - 32px)}
+      .panel{width:calc(100vw - 32px)}
+    }
+  </style>
+</head>
+<body>
+  <div id="map" aria-label="TACTIFOX map"></div>
+
+  <!-- Title -->
+  <div class="titlebar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"></div>
+      <div>
+        <h1>TACTIFOX</h1>
+        <small>Overview dashboard — Sigfox &middot; GPRS GPS &middot; Temp/Humidity</small>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls / Legend -->
+  <aside class="panel" aria-label="Layer controls">
+    <h2>Visibility</h2>
+    <div class="seg">
+      <label class="toggle">
+        <input type="checkbox" id="t-alpha" data-person="Alpha" checked />
+        <span class="dot" style="color:var(--alpha)"></span>
+        <span class="pill">Alpha</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="t-bravo" data-person="Bravo" checked />
+        <span class="dot" style="color:var(--bravo)"></span>
+        <span class="pill">Bravo</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="t-charlie" data-person="Charlie" checked />
+        <span class="dot" style="color:var(--charlie)"></span>
+        <span class="pill">Charlie</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="t-gprs" data-type="GPRS" checked />
+        <span class="pill">GPRS</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="t-sigfox" data-type="Sigfox" checked />
+        <span class="pill">Sigfox</span>
+      </label>
+      <label class="toggle" title="Toggle labels (age under dot)">
+        <input type="checkbox" id="t-labels" checked />
+        <span class="pill">Age labels</span>
+      </label>
+    </div>
+
+    <div class="legend">
+      <div class="entry"><span class="swatch" style="color:var(--alpha)"></span> Alpha — cyan</div>
+      <div class="entry"><span class="swatch" style="color:var(--bravo)"></span> Bravo — magenta</div>
+      <div class="entry"><span class="swatch" style="color:var(--charlie)"></span> Charlie — lime</div>
+      <div class="entry" style="opacity:.9"><span class="swatch" style="background:linear-gradient(90deg,#7b8ab5 0,#7b8ab5 50%,transparent 0,transparent 100%); border-radius:2px; width:28px"></span> Sigfox routes are dashed</div>
+      <div class="entry" style="opacity:.9"><span class="swatch" style="background:#7b8ab5; border-radius:2px; width:28px"></span> GPRS routes are solid</div>
+      <div class="hint">Pulses: <b>Square core</b> = GPRS, <b>Round core</b> = Sigfox.</div>
+    </div>
+  </aside>
+
+  <!-- Status cards -->
+  <section class="cards" aria-label="Unit vitals">
+    <div class="card" id="card-alpha">
+      <h3><span class="dot" style="color:var(--alpha)"></span> Alpha <span class="tag">Unit #A-01</span></h3>
+      <div class="kv">
+        <div>Temp<br><span class="v" id="a-temp">21.6°C</span></div>
+        <div>Humidity<br><span class="v" id="a-hum">55%</span></div>
+        <div>Battery<br><span class="v good" id="a-bat">92%</span></div>
+      </div>
+      <div class="foot">Real data.</div>
+    </div>
+    <div class="card" id="card-bravo">
+      <h3><span class="dot" style="color:var(--bravo)"></span> Bravo <span class="tag">Unit #B-17</span></h3>
+      <div class="kv">
+        <div>Temp<br><span class="v" id="b-temp">22.1°C</span></div>
+        <div>Humidity<br><span class="v" id="b-hum">48%</span></div>
+        <div>Battery<br><span class="v warn" id="b-bat">47%</span></div>
+      </div>
+      <div class="foot">Sigfox/GPRS paths shown within ~500 m of center.</div>
+    </div>
+    <div class="card" id="card-charlie">
+      <h3><span class="dot" style="color:var(--charlie)"></span> Charlie <span class="tag">Unit #C-09</span></h3>
+      <div class="kv">
+        <div>Temp<br><span class="v" id="c-temp">20.9°C</span></div>
+        <div>Humidity<br><span class="v" id="c-hum">62%</span></div>
+        <div>Battery<br><span class="v good" id="c-bat">88%</span></div>
+      </div>
+      <div class="foot">Hover a pulse for details; click to pin popup.</div>
+    </div>
+  </section>
+
+  <!-- Tools -->
+  <div class="tools">
+    <button class="btn" id="fit-btn">Fit to tracks</button>
+    <button class="btn" id="center-btn">Center to HQ</button>
+  </div>
+
+  <script>
+    // ====== CONFIG ======
+    const HQ = [12.5382, 55.6838]; // near Nørrebro/Østerbro — Copenhagen
+
+    // Colors by person
+    const COLORS = {
+      Alpha: getCSS('--alpha'),
+      Bravo: getCSS('--bravo'),
+      Charlie: getCSS('--charlie'),
+    };
+
+    // Demo tracks — all within ~500 m of HQ
+    const TRACKS = [
+      // ALPHA
+      { person:'Alpha', type:'GPRS',   coords: [
+        [12.5349,55.6830],[12.5348,55.6829],[12.5382,55.6840],[12.5348,55.6828],[12.5348,55.6827]
+      ]},
+      { person:'Alpha', type:'Sigfox', coords: [
+        [12.5348,55.6829],
+      ]},
+
+      // BRAVO
+      { person:'Bravo', type:'GPRS',   coords: [
+        [12.5390,55.6820],[12.5395,55.6827],[12.5401,55.6833],[12.5407,55.6839],[12.5412,55.6845]
+      ]},
+      { person:'Bravo', type:'Sigfox', coords: [
+        [12.5385,55.6818],[12.5391,55.6823],[12.5398,55.6829],[12.5404,55.6835],[12.5409,55.6841]
+      ]},
+
+      // CHARLIE
+      { person:'Charlie', type:'GPRS',   coords: [
+        [12.5360,55.6850],[12.5368,55.6854],[12.5375,55.6858],[12.5383,55.6861],[12.5392,55.6863]
+      ]},
+      { person:'Charlie', type:'Sigfox', coords: [
+        [12.5355,55.6846],[12.5362,55.6850],[12.5369,55.6853],[12.5376,55.6856],[12.5384,55.6859]
+      ]},
+    ];
+
+    // Last-seen demo times (ms ago)
+    const LAST_SEEN = {
+      'Alpha|GPRS':    25 * 1000,
+      'Alpha|Sigfox': 130 * 1000, // 2m10s
+      'Bravo|GPRS':    65 * 1000, // 1m5s
+      'Bravo|Sigfox': 210 * 1000, // 3m30s
+      'Charlie|GPRS':  30 * 1000,
+      'Charlie|Sigfox':280 * 1000, // 4m40s
+    };
+
+    // Vitals (fake, for the cards & popups)
+    const VITALS = {
+      Alpha:{temp:'21.6°C', humidity:'55%', battery:'92%'},
+      Bravo:{temp:'22.1°C', humidity:'48%', battery:'47%'},
+      Charlie:{temp:'20.9°C', humidity:'62%', battery:'88%'},
+    };
+
+    // ====== MAP SETUP ======
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/standard',
+      center: HQ,
+      zoom: 14.6,
+      pitch: 45,
+      bearing: -12
+    });
+
+    map.addControl(new mapboxgl.NavigationControl({visualizePitch:true}), 'bottom-right');
+    map.addControl(new mapboxgl.ScaleControl({maxWidth:120, unit:'metric'}));
+
+    // ====== GEOJSON SOURCES ======
+    const tracksFC = {
+      type:'FeatureCollection',
+      features: TRACKS.map(t => ({
+        type:'Feature',
+        properties:{ person:t.person, type:t.type, color: COLORS[t.person] },
+        geometry:{ type:'LineString', coordinates: t.coords }
+      }))
+    };
+
+    const positionsFC = {
+      type:'FeatureCollection',
+      features: TRACKS.map(t => {
+        const last = t.coords[t.coords.length - 1];
+        const key = `${t.person}|${t.type}`;
+        const lastSeenAt = Date.now() - LAST_SEEN[key];
+        // Icon id ties to pulsing image (square core for GPRS, round for Sigfox)
+        const iconId = `pulse-${t.person.toLowerCase()}-${t.type.toLowerCase()}`;
+        return {
+          type:'Feature',
+          properties:{
+            id: iconId,
+            person: t.person,
+            type: t.type,
+            iconId,
+            color: COLORS[t.person],
+            lastSeenAt,
+            ageLabel: formatAge(Date.now() - lastSeenAt)
+          },
+          geometry:{ type:'Point', coordinates: last }
+        }
+      })
+    };
+
+    // ====== MAP LAYERS ======
+    map.on('load', () => {
+      // Create pulsing images per person/type
+      const uniqueIcons = new Set(positionsFC.features.map(f => f.properties.iconId));
+      uniqueIcons.forEach(iconId => {
+        const [_, person, typ] = iconId.split('-'); // pulse-alpha-gprs
+        const personName = cap(person);
+        const isGPRS = typ === 'gprs';
+        const coreShape = isGPRS ? 'square' : 'circle';
+        const color = COLORS[personName];
+        map.addImage(iconId, makePulsingDot(color, coreShape), {pixelRatio: 2});
+      });
+
+      // Add sources
+      map.addSource('tracks', { type:'geojson', data: tracksFC });
+      map.addSource('positions', { type:'geojson', data: positionsFC });
+
+      // Tracks: GPRS (solid)
+      map.addLayer({
+        id:'track-gprs', type:'line', source:'tracks',
+        filter:['==', ['get','type'], 'GPRS'],
+        paint:{
+          'line-color':['get','color'],
+          'line-width':4,
+          'line-opacity':0.85
+        }
+      });
+
+      // Tracks: Sigfox (dashed)
+      map.addLayer({
+        id:'track-sigfox', type:'line', source:'tracks',
+        filter:['==', ['get','type'], 'Sigfox'],
+        paint:{
+          'line-color':['get','color'],
+          'line-width':3.4,
+          'line-opacity':0.85,
+          'line-dasharray':[1.2, 1.2]
+        }
+      });
+
+      // Pulsing dots: GPRS
+      map.addLayer({
+        id:'pos-gprs', type:'symbol', source:'positions',
+        filter:['==', ['get','type'], 'GPRS'],
+        layout:{
+          'icon-image':['get','iconId'],
+          'icon-size':0.55,
+          'icon-allow-overlap':true,
+          'icon-ignore-placement':true
+        }
+      });
+
+      // Pulsing dots: Sigfox
+      map.addLayer({
+        id:'pos-sigfox', type:'symbol', source:'positions',
+        filter:['==', ['get','type'], 'Sigfox'],
+        layout:{
+          'icon-image':['get','iconId'],
+          'icon-size':0.55,
+          'icon-allow-overlap':true,
+          'icon-ignore-placement':true
+        }
+      });
+
+      // Labels (age) below dots — GPRS
+      map.addLayer({
+        id:'label-gprs', type:'symbol', source:'positions',
+        filter:['==', ['get','type'], 'GPRS'],
+        layout:{
+          'text-field':['get','ageLabel'],
+          'text-size':13,
+          'text-offset':[0, 1.2],
+          'text-allow-overlap':true,
+          'text-ignore-placement':true,
+          'text-font':['DIN Pro Medium','Open Sans Regular']
+        },
+        paint:{
+          'text-color':['get','color'],
+          'text-halo-color':'#0b0f16',
+          'text-halo-width':1.2,
+          'text-opacity':0.95
+        }
+      });
+
+      // Labels (age) — Sigfox
+      map.addLayer({
+        id:'label-sigfox', type:'symbol', source:'positions',
+        filter:['==', ['get','type'], 'Sigfox'],
+        layout:{
+          'text-field':['get','ageLabel'],
+          'text-size':13,
+          'text-offset':[0, 1.2],
+          'text-allow-overlap':true,
+          'text-ignore-placement':true,
+          'text-font':['DIN Pro Medium','Open Sans Regular']
+        },
+        paint:{
+          'text-color':['get','color'],
+          'text-halo-color':'#0b0f16',
+          'text-halo-width':1.2,
+          'text-opacity':0.95
+        }
+      });
+
+      // Fit on load
+      fitToTracks();
+
+      // Interaction: popups on click
+      const clickLayers = ['pos-gprs','pos-sigfox'];
+      clickLayers.forEach(l => {
+        map.on('mouseenter', l, () => map.getCanvas().style.cursor = 'pointer');
+        map.on('mouseleave', l, () => map.getCanvas().style.cursor = '');
+        map.on('click', l, (e) => {
+          const f = e.features && e.features[0];
+          if(!f) return;
+          const p = f.properties;
+          const exact = formatAgeLong(Date.now() - Number(p.lastSeenAt));
+          new mapboxgl.Popup({closeOnMove:true, maxWidth:'320px'})
+            .setLngLat(e.lngLat)
+            .setHTML(`
+              <div style="font-family:Inter,system-ui;letter-spacing:.2px">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+                  <div style="width:10px;height:10px;border-radius:50%;background:${p.color};box-shadow:0 0 10px ${p.color}"></div>
+                  <div style="font-weight:800">${p.person}</div>
+                  <div style="opacity:.8;font-size:12px;padding:2px 6px;border:1px solid #263356;border-radius:8px;background:#0d1424">${p.type}</div>
+                </div>
+                <div style="color:#c7d3f3;font-size:13px">
+                  Last seen: <b>${exact}</b><br/>
+                  Temp: <b>${VITALS[p.person].temp}</b> · Humidity: <b>${VITALS[p.person].humidity}</b> · Battery: <b>${VITALS[p.person].battery}</b>
+                </div>
+              </div>
+            `)
+            .addTo(map);
+        });
+      });
+
+      // Live label updater
+      setInterval(() => {
+        const now = Date.now();
+        positionsFC.features.forEach(feat => {
+          const age = now - Number(feat.properties.lastSeenAt);
+          feat.properties.ageLabel = formatAge(age); // short form for label
+        });
+        map.getSource('positions').setData(positionsFC);
+      }, 1000);
+    });
+
+    // ====== BUTTONS ======
+    document.getElementById('fit-btn').addEventListener('click', fitToTracks);
+    document.getElementById('center-btn').addEventListener('click', () => {
+      map.flyTo({center: HQ, zoom:14.6, bearing:-12, pitch:45, speed:0.8});
+    });
+
+    function fitToTracks(){
+      const b = new mapboxgl.LngLatBounds(HQ, HQ);
+      TRACKS.forEach(t => t.coords.forEach(c => b.extend(c)));
+      map.fitBounds(b, {padding:{top:120,right:360,bottom:140,left:360}, duration:900, maxZoom:16});
+    }
+
+    // ====== TOGGLES (Persons / Types / Labels) ======
+    const activePersons = new Set(['Alpha','Bravo','Charlie']);
+    let showGPRS = true, showSigfox = true, showLabels = true;
+
+    document.querySelectorAll('input[data-person]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const person = cb.dataset.person;
+        if(cb.checked) activePersons.add(person); else activePersons.delete(person);
+        applyFilters();
+      });
+    });
+
+    document.querySelector('input[data-type="GPRS"]').addEventListener('change', (e)=>{
+      showGPRS = e.target.checked; applyFilters();
+    });
+    document.querySelector('input[data-type="Sigfox"]').addEventListener('change', (e)=>{
+      showSigfox = e.target.checked; applyFilters();
+    });
+    document.getElementById('t-labels').addEventListener('change', (e)=>{
+      showLabels = e.target.checked; applyFilters();
+    });
+
+    function applyFilters(){
+      const personsArr = Array.from(activePersons);
+      const personFilter = ['in', ['get','person'], ['literal', personsArr]];
+      // Tracks
+      map.setFilter('track-gprs', ['all', ['==', ['get','type'], 'GPRS'], personFilter]);
+      map.setFilter('track-sigfox', ['all', ['==', ['get','type'], 'Sigfox'], personFilter]);
+      setVisibility('track-gprs', showGPRS ? 'visible' : 'none');
+      setVisibility('track-sigfox', showSigfox ? 'visible' : 'none');
+
+      // Dots
+      map.setFilter('pos-gprs', ['all', ['==', ['get','type'], 'GPRS'], personFilter]);
+      map.setFilter('pos-sigfox', ['all', ['==', ['get','type'], 'Sigfox'], personFilter]);
+      setVisibility('pos-gprs', showGPRS ? 'visible' : 'none');
+      setVisibility('pos-sigfox', showSigfox ? 'visible' : 'none');
+
+      // Labels
+      map.setFilter('label-gprs', ['all', ['==', ['get','type'], 'GPRS'], personFilter]);
+      map.setFilter('label-sigfox', ['all', ['==', ['get','type'], 'Sigfox'], personFilter]);
+      setVisibility('label-gprs', showLabels && showGPRS ? 'visible' : 'none');
+      setVisibility('label-sigfox', showLabels && showSigfox ? 'visible' : 'none');
+    }
+
+    function setVisibility(layer, vis){ if(map.getLayer(layer)) map.setLayoutProperty(layer, 'visibility', vis) }
+
+    // ====== UTILITIES ======
+    function getCSS(varName){
+      return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    }
+    function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1) }
+
+    function formatAge(ms){
+      const s = Math.max(0, Math.floor(ms/1000));
+      if(s < 60) return `${s}s`;
+      const m = Math.floor(s/60);
+      return `${m}m`;
+    }
+    function formatAgeLong(ms){
+      const s = Math.max(0, Math.floor(ms/1000));
+      const m = Math.floor(s/60), r = s%60;
+      if(m===0) return `${s}s ago`;
+      if(r===0) return `${m}m ago`;
+      return `${m}m ${r}s ago`;
+    }
+
+    // Pulsing dot factory (custom Mapbox image)
+    function makePulsingDot(hexColor, coreShape='circle'){
+      const size = 180;
+      const rgb = hexToRgb(hexColor) || {r:0,g:200,b:255};
+      return {
+        width:size, height:size, data:new Uint8Array(size*size*4),
+        onAdd(){
+          const canvas = document.createElement('canvas');
+          canvas.width = size; canvas.height = size;
+          this.ctx = canvas.getContext('2d');
+        },
+        render(){
+          const t = (performance.now() % 1200) / 1200; // 1.2s cycle
+          const ctx = this.ctx;
+          const half = size/2;
+          const base = Math.max(half*0.16, 12); // core radius
+          const radius = base + (half*0.58 - base) * t;
+
+          ctx.clearRect(0,0,size,size);
+
+          // Outer glow ring (fades)
+          ctx.beginPath();
+          ctx.arc(half, half, radius, 0, Math.PI*2);
+          ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${1 - t})`;
+          ctx.fill();
+
+          // Core glow
+          ctx.beginPath();
+          if(coreShape === 'square'){
+            const s = base*1.15;
+            roundRect(ctx, half - s/2, half - s/2, s, s, Math.min(6, s/4));
+            ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 1)`;
+            ctx.shadowColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, .8)`;
+            ctx.shadowBlur = 24; ctx.fill(); ctx.shadowBlur = 0;
+          } else {
+            ctx.arc(half, half, base, 0, Math.PI*2);
+            ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 1)`;
+            ctx.shadowColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, .8)`;
+            ctx.shadowBlur = 24; ctx.fill(); ctx.shadowBlur = 0;
+          }
+
+          // White rim
+          ctx.lineWidth = 2 + 2*(1-t);
+          ctx.strokeStyle = 'rgba(255,255,255,.8)';
+          ctx.beginPath();
+          if(coreShape === 'square'){
+            const s2 = base*1.18;
+            roundRect(ctx, half - s2/2, half - s2/2, s2, s2, Math.min(6, s2/4));
+            ctx.stroke();
+          }else{
+            ctx.arc(half, half, base*1.05, 0, Math.PI*2);
+            ctx.stroke();
+          }
+
+          this.data = ctx.getImageData(0,0,size,size).data;
+          map.triggerRepaint();
+          return true;
+        }
+      };
+    }
+
+    function hexToRgb(hex){
+      const c = hex.replace('#','').trim();
+      if(c.length === 3){
+        const r = parseInt(c[0]+c[0],16),
+              g = parseInt(c[1]+c[1],16),
+              b = parseInt(c[2]+c[2],16);
+        return {r,g,b};
+      } else if(c.length === 6){
+        const r = parseInt(c.slice(0,2),16),
+              g = parseInt(c.slice(2,4),16),
+              b = parseInt(c.slice(4,6),16);
+        return {r,g,b};
+      }
+      return null;
+    }
+
+    function roundRect(ctx, x, y, w, h, r){
+      const rr = Math.min(r, w/2, h/2);
+      ctx.beginPath();
+      ctx.moveTo(x+rr, y);
+      ctx.arcTo(x+w, y, x+w, y+h, rr);
+      ctx.arcTo(x+w, y+h, x, y+h, rr);
+      ctx.arcTo(x, y+h, x, y, rr);
+      ctx.arcTo(x, y, x+w, y, rr);
+      ctx.closePath();
+    }
+
+    // ====== (Optional) gentle card vitals shimmer ======
+    setInterval(()=>{
+      // add tiny ± noise to temps/humidity for "live" feel
+      wobble('a-temp', 21.6, .2, '°C');
+      wobble('a-hum', 55, 3, '%');
+      wobble('b-temp', 22.1, .2, '°C');
+      wobble('b-hum', 48, 3, '%');
+      wobble('c-temp', 20.9, .2, '°C');
+      wobble('c-hum', 62, 3, '%');
+    }, 3500);
+
+    function wobble(id, base, amp, suffix){
+      const el = document.getElementById(id);
+      if(!el) return;
+      const v = (base + (Math.random()*2-1)*amp).toFixed(1);
+      el.textContent = `${v}${suffix}`;
+    }
+  </script>
+</body>
+</html>
